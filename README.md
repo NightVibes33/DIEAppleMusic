@@ -30,6 +30,7 @@ Windows may show a SmartScreen warning the first time you run it, because the ap
 - **Now Playing** with breathing artwork colours and synced lyrics (from Apple, or the free [LRCLIB](https://lrclib.net) database).
 - **Works in the background.** Media keys and the taskbar's play, pause, next and previous buttons work while the window is minimized. The volume slider is the real Windows volume.
 - **Your music folder stays in sync.** Songs you already have are found on a new install. Songs deleted in File Explorer disappear from the app.
+- **Save as MP3** if you prefer. Songs are converted after they download (320 kbps by default), with tags, artwork and lyrics kept.
 - **Simple settings** for most people, with every advanced option (codecs, file naming, tags, DRM devices) one switch away.
 - **Installer and portable version.** The installer offers to update, repair or uninstall when you run it again, and closes the app first if it's open. The portable version keeps everything in a `Data` folder next to it.
 
@@ -66,7 +67,7 @@ You'll need [Python 3.12](https://www.python.org/downloads/) (64-bit) and, for t
 
 ```bat
 py -3.12 -m venv .venv
-.venv\Scripts\pip install "gamdl[widevine]==4.0.1" pyinstaller
+.venv\Scripts\pip install "gamdl[widevine]==4.0.1" av pyinstaller
 .venv\Scripts\pip install -e gui
 ```
 

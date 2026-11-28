@@ -457,6 +457,9 @@ class Engine:
     async def _download(self, job: Job) -> int:
         cfg = self.settings.load()
         dl, out, db = cfg.download, cfg.output, cfg.database
+        from .config import load_gui
+
+        gui_prefs = load_gui()
         gate = self._download_gate(dl.concurrent_downloads)
         if not out.directory:
             raise RuntimeError("Choose an output folder in Settings → Output first.")
@@ -647,9 +650,30 @@ class Engine:
                         self._warn(f"{title}: Apple is limiting requests; trying again in {wait} seconds")
                         self.item_event.emit(job.id, index, f"Waiting {wait}s (Apple limit)", -1, "")
                         await asyncio.sleep(wait)
+                    final_path = result.path
+                    if (
+                        gui_prefs.get("convert_mp3")
+                        and isinstance(media, Song)
+                        and final_path
+                        and Path(final_path).suffix.lower() == ".m4a"
+                        and Path(final_path).is_file()
+                    ):
+                        self.item_event.emit(job.id, index, "Converting to MP3", -1, "")
+                        try:
+                            from .mp3 import convert
+
+                            final_path = await asyncio.to_thread(
+                                convert,
+                                Path(final_path),
+                                int(gui_prefs.get("mp3_bitrate") or 320),
+                                bool(gui_prefs.get("keep_original")),
+                            )
+                            self._info(f"{title}: saved as MP3")
+                        except Exception as error:  # noqa: BLE001
+                            self._warn(f"{title}: MP3 conversion failed, kept the .m4a ({short_error(error)})")
                     counts[result.status.value] += 1
                     self.item_finished.emit(
-                        job.id, index, result.status.value, "", str(result.path)
+                        job.id, index, result.status.value, "", str(final_path)
                     )
                 except asyncio.CancelledError:
                     self.item_finished.emit(job.id, index, "cancelled", "", "")

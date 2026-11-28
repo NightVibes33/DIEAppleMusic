@@ -23,19 +23,73 @@ ApplicationWindow {
                                      albums: "Albums", songs: "Songs", organize: "Organize Files", database: "Media Database",
                                      sync: "Sync Playlists", settings: "Settings" })
 
-    MediaDevices { id: mediaDevices }
-    MediaPlayer {
-        id: mp
-        // Perceptual volume: the slider position maps to loudness, not amplitude.
-        // With system volume, the app plays at full level and Windows sets loudness.
-        audioOutput: AudioOutput {
+    // When Windows' default output changes (headphones connecting, AirPods
+    // switching to hands-free for a call), restart playback cleanly on the new device.
+    MediaDevices {
+        id: mediaDevices
+        onDefaultAudioOutputChanged: {
+            Bridge.log("info", "default output is now: " + defaultAudioOutput.description)
+            Store.restartAudio("output changed")
+        }
+    }
+    // If a song is meant to be playing but hasn't moved past 0:00 for a few
+    // seconds, reset the audio path and try again (twice at most per song).
+    Timer {
+        interval: 4000
+        running: mp.playbackState === MediaPlayer.PlayingState && mp.position < 50 && !Store.loading
+        onTriggered: {
+            Bridge.log("warning", "stuck at 0:00 while playing on " + mp.audioOutput.device.description + " (media: " + mp.mediaStatus + ")")
+            if (Store._stallRetries < 2) { Store._stallRetries++; Store.restartAudio("stalled at 0:00") }
+        }
+    }
+    Component {
+        id: outputFactory
+        AudioOutput {
             volume: Store.sysVolume ? 1.0 : Math.pow(Store.prefs.volume, 2)
             // Follow Windows' default output live (headphones plugged in, Bluetooth
             // connecting), instead of sticking to the device that was default at launch.
             device: mediaDevices.defaultAudioOutput
         }
-        onMediaStatusChanged: if (mediaStatus === MediaPlayer.EndOfMedia) Store.next(true)
+    }
+    MediaPlayer {
+        id: mp
+        // Move to the next song a moment before the end instead of letting the
+        // player reach "end of media". Going through the normal switch path
+        // (the same one a manual skip uses) keeps the audio output healthy.
+        onPositionChanged: {
+            if (duration > 2000 && position >= duration - 350 && playbackState === MediaPlayer.PlayingState
+                    && !Store.loading && !Store._endHandled) {
+                Store._endHandled = true
+                Bridge.log("info", "near end at " + Math.round(position / 1000) + "s, advancing")
+                Store.next(true)
+            }
+        }
+        // Perceptual volume: the slider position maps to loudness, not amplitude.
+        // With system volume, the app plays at full level and Windows sets loudness.
+        // The audio output is created from outputFactory (below) so it can be
+        // thrown away and rebuilt. Qt's FFmpeg backend can leave an output wedged
+        // after a song reaches its natural end; reusing it means every later song
+        // sits silent at 0:00 until the app restarts.
+        // Playback events go to the log file (Settings data folder → logs).
+        readonly property var _states: ["stopped", "playing", "paused"]
+        readonly property var _statuses: ["no media", "loading", "loaded", "stalled", "buffering", "buffered", "end of media", "invalid media"]
+        onPlaybackStateChanged: Bridge.log("info", "state: " + _states[playbackState] + " at " + Math.round(position / 1000) + "s")
+        onSourceChanged: Bridge.log("info", "source: " + String(source).replace(/^.*[\/]/, ""))
+        onMediaStatusChanged: {
+            Bridge.log(mediaStatus === MediaPlayer.InvalidMedia || mediaStatus === MediaPlayer.StalledMedia ? "warning" : "info",
+                       "media: " + _statuses[mediaStatus] + (Store.current ? " (" + Store.current.title + ")" : ""))
+            if (mediaStatus === MediaPlayer.EndOfMedia) {
+                // Safety net if the early advance didn't fire: rebuild the output first.
+                Store.rebuildOutput("end of media")
+                if (!Store._endHandled) { Store._endHandled = true; Store.next(true) }
+            }
+            else if ((mediaStatus === MediaPlayer.LoadedMedia || mediaStatus === MediaPlayer.BufferedMedia) && Store._pendingSeek > 0) {
+                position = Store._pendingSeek
+                Store._pendingSeek = 0
+            }
+        }
         onErrorOccurred: (error, errorString) => {
+            Bridge.log("error", "player error " + error + ": " + errorString)
             Store.loading = false
             var cur = Store.current
             if (cur && cur.path && error === MediaPlayer.FormatError) {
@@ -48,7 +102,10 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        Store.outputFactory = outputFactory
         Store.player = mp
+        Store.rebuildOutput("startup")
+        Store.mediaDevices = mediaDevices
         Store.dialogs = win
         if (Store.prefs.winW > 0) {
             width = Math.max(minimumWidth, Store.prefs.winW)

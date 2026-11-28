@@ -76,3 +76,37 @@ class Settings:
         loader._merge(merged, values)
         loader._validate(merged)
         loader._persist(self.path, merged)
+
+
+# Settings that only the desktop app uses (gamdl's config file rejects unknown
+# keys, so these live in their own small JSON file beside it).
+GUI_DEFAULTS: dict[str, Any] = {"convert_mp3": False, "mp3_bitrate": "320", "keep_original": False}
+
+
+def gui_settings_path() -> Path:
+    from .paths import data_dir
+
+    return data_dir() / "gui-settings.json"
+
+
+def load_gui() -> dict[str, Any]:
+    import json
+
+    values = dict(GUI_DEFAULTS)
+    try:
+        values.update(json.loads(gui_settings_path().read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    return values
+
+
+def save_gui(values: dict[str, Any]) -> None:
+    import json
+    import os
+
+    merged = load_gui()
+    merged.update({k: v for k, v in values.items() if k in GUI_DEFAULTS})
+    path = gui_settings_path()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+    os.replace(tmp, path)

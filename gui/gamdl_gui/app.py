@@ -340,6 +340,20 @@ class Backend(QObject):
     def clipboardText(self) -> str:  # noqa: N802
         return QApplication.clipboard().text()
 
+    @Slot(str, str)
+    def log(self, level: str, message: str) -> None:
+        """A line from the interface (playback events) into the log file."""
+        import logging
+
+        logging.getLogger("player").log(getattr(logging, level.upper(), logging.INFO), message)
+
+    @Slot()
+    def openLogs(self) -> None:  # noqa: N802
+        from .applog import log_dir
+
+        log_dir().mkdir(parents=True, exist_ok=True)
+        os.startfile(str(log_dir()))  # noqa: S606
+
     @Slot(QObject)
     def styleWindow(self, window) -> None:  # noqa: N802
         _style_native_window(int(window.winId()))
@@ -412,12 +426,10 @@ def main() -> int:
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
     from PySide6.QtCore import qInstallMessageHandler
 
-    def log_qt(mode, context, message):
-        # QtWarningMsg=1, QtCriticalMsg=2, QtFatalMsg=3 (QtInfoMsg=4 is chatter).
-        if "--debug" in sys.argv or mode.value in (1, 2, 3):
-            print(f"[qt] {message}", file=sys.stderr, flush=True)
+    from . import applog
 
-    qInstallMessageHandler(log_qt)
+    applog.setup()
+    qInstallMessageHandler(applog.qt_message)
     QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     # Chromium stops painting when it thinks the window is covered; keep the
     # embedded Apple sign-in drawing reliably.

@@ -46,6 +46,12 @@ SCHEMA = [
             F("download", "song_codec_priority", "Codec priority", "order", APP_NAME + " tries checked codecs from top to bottom.", SONG_CODECS),
             F("download", "song_codec", "Exact codec", "choice-opt", "Overrides the priority list.", SONG_CODECS),
         ]},
+        {"title": "MP3", "fields": [
+            F("gui", "convert_mp3", "Save songs as MP3", "check",
+              "Apple sends AAC or ALAC, so each song is converted to MP3 after it downloads. Tags, artwork and lyrics are kept."),
+            F("gui", "mp3_bitrate", "MP3 bitrate (kbps)", "choice", "", ["320", "256", "192", "128"]),
+            F("gui", "keep_original", "Also keep the original .m4a", "check"),
+        ]},
         {"title": "Music videos", "fields": [
             F("download", "music_video_codec_priority", "Codec priority", "order", "", VIDEO_CODECS),
             F("download", "music_video_codec", "Exact codec", "choice-opt", "", VIDEO_CODECS),

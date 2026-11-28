@@ -31,15 +31,22 @@ PageScroll {
         form[f.section][f.key] = v
         dirty = JSON.stringify(form) !== original
         version++
+        if (dirty) _autoSave.restart()
     }
+    // Changes save on their own a moment after you make them, so a setting can't
+    // be left "selected" on screen but never written to the settings file.
+    property Timer _autoSave: Timer { interval: 700; onTriggered: if (page.dirty) page.save() }
     function save() {
+        _autoSave.stop()
         Store.call("save_settings", [form], function (r) {
             if (!r.ok) { Store.toast(Store.friendlyError(r.error), "bad", "alert"); return }
             Store.refreshState()
-            Store.sessionOk = false
-            Store.sessionDesc = ""
+            if (r.reconnect) {   // only sign-in changes need a new session
+                Store.sessionOk = false
+                Store.sessionDesc = ""
+                Store.autoConnect()
+            }
             load()
-            Store.autoConnect()
             Store.toast("Settings saved", "ok", "check")
         })
     }
@@ -53,7 +60,8 @@ PageScroll {
         { section: "output", key: "directory", label: "Save music to", help: "", type: "folder-opt" },
         { section: "output", key: "no_lyrics_file", label: "Save lyrics with each song", help: "Keeps a lyrics file next to the song, so lyrics also work offline.", type: "check", invert: true },
         { section: "output", key: "save_cover", label: "Save album artwork as a picture", help: "Artwork is always included inside the song file.", type: "check" },
-        { section: "download", key: "overwrite", label: "Replace songs I already have", help: "When this is off, songs already in your music folder are skipped.", type: "check" }
+        { section: "download", key: "overwrite", label: "Replace songs I already have", help: "When this is off, songs already in your music folder are skipped.", type: "check" },
+        { section: "gui", key: "convert_mp3", label: "Save songs as MP3", help: "Converts each song to a 320 kbps MP3 after it downloads. Tags, artwork and lyrics are kept.", type: "check" }
     ]
     function qualityId() {
         if (version < 0 || !form.download) return "standard"

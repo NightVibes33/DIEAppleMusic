@@ -72,6 +72,7 @@ Sheet {
     Toggle { text: "Show technical details in Activity"; checked: Store.prefs.debugLog; onToggled: (c) => Store.prefs.debugLog = c }
     footer: [
         AppButton { text: "Open Settings Folder"; kind: "quiet"; onClicked: Store.call("reveal", [Store.appState.config_path]) },
+        AppButton { text: "Open Logs Folder"; kind: "quiet"; onClicked: Bridge.openLogs() },
         Item { Layout.fillWidth: true },
         AppButton { text: "Done"; kind: "primary"; onClicked: a.close() }
     ]

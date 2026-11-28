@@ -58,6 +58,18 @@ class PlaybackEndpoints:
             json=body,
             headers=self._headers,
         )
-        if response.get("dialog"):
-            raise GamdlApiResponseError("Apple Music web playback was rejected")
+        dialog = response.get("dialog")
+        if dialog:
+            # Keep Apple's own reason (e.g. playing on another device, not
+            # available in this country) instead of discarding it.
+            reason = ""
+            if isinstance(dialog, dict):
+                reason = " — ".join(
+                    str(dialog[k]).strip()
+                    for k in ("message", "explanation", "customerMessage")
+                    if dialog.get(k)
+                )
+            raise GamdlApiResponseError(
+                "Apple Music web playback was rejected" + (f": {reason}" if reason else "")
+            )
         return response

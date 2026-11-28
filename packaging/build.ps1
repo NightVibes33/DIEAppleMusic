@@ -8,13 +8,15 @@ $out = Join-Path $root "release"
 
 Push-Location $root
 try {
-    # The GUI uses gamdl from the project virtual environment. Keep the auth
-    # parser in that installed package in sync with the checked-out source so
-    # the frozen app includes fixes made under src/gamdl.
-    $authSource = Join-Path $root "src\gamdl\api\auth.py"
-    $authInstalled = Join-Path $root ".venv\Lib\site-packages\gamdl\api\auth.py"
-    if ((Test-Path $authSource) -and (Test-Path $authInstalled)) {
-        Copy-Item -LiteralPath $authSource -Destination $authInstalled -Force
+    # The GUI uses gamdl from the project virtual environment. Keep the files
+    # patched under src/gamdl in sync with that installed package so the frozen
+    # app includes the fixes.
+    foreach ($rel in "api\auth.py", "api\apple_music\playback.py") {
+        $source = Join-Path $root "src\gamdl\$rel"
+        $installed = Join-Path $root ".venv\Lib\site-packages\gamdl\$rel"
+        if ((Test-Path $source) -and (Test-Path $installed)) {
+            Copy-Item -LiteralPath $source -Destination $installed -Force
+        }
     }
 
     # One version number, from gui\gamdl_gui\__init__.py, stamped into the
@@ -40,7 +42,8 @@ try {
         --paths "$root\gui" `
         --add-data "$root\gui\gamdl_gui\qml;ui" `
         --collect-binaries gamdl --collect-submodules gamdl --collect-data pywidevine --collect-submodules pywidevine `
-        --hidden-import mutagen.mp4 `
+        --hidden-import mutagen.mp4 --hidden-import mutagen.mp3 --hidden-import mutagen.id3 `
+        --collect-submodules av --collect-binaries av --hidden-import gamdl_gui.mp3 `
         --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuickControls2 `
         --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtWebEngineWidgets --hidden-import PySide6.QtWebEngineCore `
         --hidden-import PySide6.QtWebEngineQuick --hidden-import PySide6.QtSvg --hidden-import PySide6.QtNetwork `

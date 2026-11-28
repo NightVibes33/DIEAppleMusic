@@ -197,6 +197,13 @@ def _lrclib_lyrics(entry: dict, meta: dict | None) -> dict | None:
     return None
 
 
+def _log_engine(level: str, msg: str) -> None:
+    import logging
+
+    logging.getLogger("engine").log({"debug": logging.DEBUG, "warn": logging.WARNING, "warning": logging.WARNING,
+                                     "error": logging.ERROR}.get(level, logging.INFO), "%s", msg)
+
+
 SCAN_VERSION = 3
 
 
@@ -229,7 +236,7 @@ def _music_files(root: Path):
             if not d.startswith(".") and d.lower() not in _SKIP_DIRS and str(Path(folder, d)).lower() not in own
         ]
         for name in files:
-            if name.lower().endswith((".m4a", ".m4v", ".mp4")):
+            if name.lower().endswith((".m4a", ".m4v", ".mp4", ".mp3")):
                 yield Path(folder, name)
 
 
@@ -248,6 +255,27 @@ def _read_tags(path: Path) -> dict | None:
         "explicit": False, "duration": 0,
         "time": _dt.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds"), "local": True,
     }
+    if path.suffix.lower() == ".mp3":
+        try:
+            from .mp3 import read_tags
+
+            t = read_tags(path)
+        except Exception:  # noqa: BLE001
+            return None
+        if not t["title"] or not t["artist"]:
+            return None
+        entry.update(title=t["title"], artist=t["artist"], album=t["album"] or entry["album"],
+                     duration=t["duration"], explicit=t["rtng"] in ("1", "4"))
+        if t["cnID"]:
+            entry["media_id"] = t["cnID"]
+            entry["local"] = False
+        if t["cover"]:
+            folder_key = hashlib.sha1(str(path.parent).lower().encode()).hexdigest()[:16]
+            art = _art_dir() / f"{folder_key}.jpg"
+            if not art.exists():
+                art.write_bytes(t["cover"])
+            entry["artwork"] = art.as_uri()
+        return entry
     try:
         from mutagen.mp4 import MP4
 
@@ -366,7 +394,7 @@ class Core:
 
     def _wire_engine(self) -> None:
         e = self._engine
-        e.log.connect(lambda level, msg: self._push("log", level=level, msg=msg))
+        e.log.connect(lambda level, msg: (self._push("log", level=level, msg=msg), _log_engine(level, msg)))
         e.status.connect(lambda text: self._push("status", text=text))
         e.session_changed.connect(lambda ok, desc: self._push("session", ok=ok, desc=desc))
         e.profile_changed.connect(lambda profile: self._push("account_profile", profile=profile))
@@ -500,13 +528,29 @@ class Core:
         }
 
     def get_settings(self) -> dict:
-        return {"schema": SCHEMA, "values": self._settings.as_dict(), "path": str(self._settings.path)}
+        from .config import load_gui
+
+        values = self._settings.as_dict()
+        values["gui"] = load_gui()
+        return {"schema": SCHEMA, "values": values, "path": str(self._settings.path)}
 
     def save_settings(self, values: dict) -> dict:
+        values = dict(values)
+        gui = values.pop("gui", None)
+        if isinstance(gui, dict):
+            from .config import save_gui
+
+            try:
+                save_gui(gui)
+            except OSError as exc:
+                return {"ok": False, "error": str(exc)}
         try:
             current = self._settings.as_dict()
         except Exception:  # noqa: BLE001
             current = {}
+        import copy
+
+        before_auth = copy.deepcopy(current.get("auth"))
         for section, fields in values.items():
             # Sections merge; top-level values such as config_version are copied.
             if isinstance(fields, dict) and isinstance(current.get(section, {}), dict):
@@ -522,9 +566,13 @@ class Core:
             self._settings.save(current)
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": str(exc)}
-        self._engine.reset_session()
-        self.__dict__.pop("_library", None)
-        return {"ok": True}
+        # Every download reads the settings file fresh, so only sign-in changes
+        # need the Apple Music session rebuilt.
+        reconnect = current.get("auth") != before_auth
+        if reconnect:
+            self._engine.reset_session()
+            self.__dict__.pop("_library", None)
+        return {"ok": True, "reconnect": reconnect}
 
     def connect_apple_music(self) -> dict:
         try:
@@ -617,6 +665,11 @@ class Core:
                 return {"ok": True, "url": Path(path).resolve().as_uri(), "source": "full"}
             except Exception as exc:  # noqa: BLE001
                 reason = str(exc) or type(exc).__name__
+                import logging
+
+                logging.getLogger("stream").warning(
+                    "couldn't fetch %s (%s): %s", attrs.get("name", "?"), (meta or {}).get("id", "?"), reason, exc_info=True
+                )
         else:
             reason = "Sign in to play full songs."
         if preview:
@@ -725,7 +778,7 @@ class Core:
                 return
             db = MediaDatabase(Path(settings.database.path).expanduser(), root=root, save_metadata=settings.database.save_metadata)
             db.initialize()
-            kinds = {".m4a": "songs", ".m4v": "music-videos"}
+            kinds = {".m4a": "songs", ".mp3": "songs", ".m4v": "music-videos"}
             for item in items:
                 path = Path(item["path"])
                 kind = kinds.get(path.suffix.lower())

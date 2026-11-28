@@ -1,6 +1,6 @@
 """Desktop GUI for Gamdl (Glomatico's Apple Music Downloader)."""
 
-__version__ = "1.1.1"
+__version__ = "1.1.3"
 
 # The name people see. Storage keys and the gamdl engine keep their own names.
 APP_NAME = "死ねアップル"

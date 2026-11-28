@@ -529,6 +529,36 @@ QtObject {
     // Skipping quickly through songs only switches once the skipping stops.
     // Opening a new audio stream for every press can wedge Bluetooth audio
     // (AirPods): the song "plays" but nothing is heard until they reconnect.
+    property var mediaDevices: null
+    property int _stallRetries: 0
+    property int _failedInRow: 0
+    property real _pendingSeek: 0
+    property bool _endHandled: false
+    property var outputFactory: null
+    // Replaces the player's audio output with a brand-new one (what an app
+    // restart used to do). Used at startup, after a song ends, and whenever
+    // playback stalls or the output device changes.
+    function rebuildOutput(reason) {
+        if (!player || !outputFactory) return
+        var old = player.audioOutput
+        player.audioOutput = outputFactory.createObject(player)
+        if (old) old.destroy()
+        if (reason !== "startup") Bridge.log("info", "new audio output (" + reason + ")")
+    }
+    // Rebuilds the audio path on the current default output and resumes the song
+    // where it was (used when the output device changes or playback stalls).
+    function restartAudio(reason) {
+        if (!player || String(player.source) === "") return
+        var url = player.source, pos = player.position, wasPlaying = player.playbackState === 1
+        logModel.append({ level: "debug", msg: "Restarting audio (" + reason + ")", time: stamp() })
+        Bridge.log("warning", "restarting audio (" + reason + ") at " + Math.round(pos / 1000) + "s on " + player.audioOutput.device.description)
+        player.stop()
+        player.source = ""
+        rebuildOutput(reason)
+        _pendingSeek = pos > 1000 ? pos : 0
+        player.source = url
+        if (wasPlaying || reason === "stalled at 0:00") player.play()
+    }
     property Timer _switchTimer: Timer { interval: 250; onTriggered: Store._startLoad() }
     function loadCurrent() {
         var e = playQueue[playIndex]
@@ -540,6 +570,7 @@ QtObject {
     function _startLoad() {
         var e = playQueue[playIndex]
         if (!e) return
+        Bridge.log("info", "load: " + e.title + " — " + (e.artist || "") + (e.path ? " (file)" : " (stream)"))
         loadLyrics(e)
         rememberQueue()
         var token = ++_loadToken
@@ -547,14 +578,26 @@ QtObject {
             if (token !== _loadToken) return
             loading = false
             if (!r.ok) {
+                Bridge.log("error", "couldn't get " + e.title + ": " + (r.error || "unknown"))
                 if (e.path) {   // the file was deleted or moved outside the app
                     toast("“" + e.title + "” isn't in your music folder anymore. It was moved or deleted.", "bad", "alert")
                     scanLibrary()
                 } else toast(friendlyError(r.error), "bad", "alert")
+                // Move on to the next song instead of stopping dead (three
+                // failures in a row at most, so a bad session can't race the queue).
+                if (++_failedInRow < 3 && playIndex + 1 < playQueue.length) {
+                    Bridge.log("info", "skipping to the next song")
+                    next(true)
+                }
                 return
             }
+            _failedInRow = 0
             if (r.source === "preview" && r.note) toast("Playing a 30-second preview. " + friendlyError(r.note), "", "note")
             playSource = r.source || "local"
+            _stallRetries = 0
+            _endHandled = false
+            player.stop()            // one clean stop per switch (skips are debounced above)
+            if (mediaDevices) player.audioOutput.device = mediaDevices.defaultAudioOutput
             player.source = r.url
             player.play()
             prefetchNext()
@@ -608,7 +651,7 @@ QtObject {
     }
     function next(auto) {
         if (!playQueue.length) return
-        if (auto && repeatMode === 2) { player.position = 0; player.play(); return }
+        if (auto && repeatMode === 2) { _endHandled = false; player.position = 0; player.play(); return }
         var i
         if (shuffle) i = Math.floor(Math.random() * playQueue.length)
         else i = playIndex + 1
